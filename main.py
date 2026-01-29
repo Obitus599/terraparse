@@ -32,7 +32,8 @@ app.add_middleware(
 # Initialize OpenAI API key
 openai_api_key = os.getenv("OPENAI_API_KEY")
 if not openai_api_key:
-    raise ValueError("OPENAI_API_KEY environment variable not set")
+    print("⚠️  WARNING: OPENAI_API_KEY not set. API will fail at runtime.")
+    openai_api_key = "sk-placeholder"
 
 openai.api_key = openai_api_key
 
@@ -58,6 +59,14 @@ async def parse_text(request: ParseRequest) -> ParseResponse:
     Returns structured JSON with extracted data.
     """
     try:
+        # Check if API key is set
+        if not os.getenv("OPENAI_API_KEY"):
+            return ParseResponse(
+                extracted_data={},
+                success=False,
+                error="OPENAI_API_KEY environment variable not configured. Contact administrator."
+            )
+        
         # Validate inputs
         if not request.raw_text or not request.raw_text.strip():
             raise HTTPException(status_code=400, detail="raw_text cannot be empty")
