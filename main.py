@@ -4,8 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import Any, Dict, Optional
-import instructor
-from openai import OpenAI
+import openai
 import json
 from dotenv import load_dotenv
 
@@ -30,12 +29,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize OpenAI client with instructor patch
+# Initialize OpenAI API key
 openai_api_key = os.getenv("OPENAI_API_KEY")
 if not openai_api_key:
     raise ValueError("OPENAI_API_KEY environment variable not set")
 
-client = instructor.patch(OpenAI(api_key=openai_api_key))
+openai.api_key = openai_api_key
 
 
 @app.get("/health", tags=["Health"])
@@ -69,36 +68,35 @@ async def parse_text(request: ParseRequest) -> ParseResponse:
         # Parse target fields
         fields_list = [f.strip() for f in request.target_fields.split(",")]
         
-        # Create dynamic Pydantic model for extracted data
-        field_definitions = {field: (Optional[str], None) for field in fields_list}
-        DynamicExtractedData = type("ExtractedData", (BaseModel,), {
-            "__annotations__": {field: Optional[str] for field in fields_list}
-        })
-        
         # Prepare the prompt
-        prompt = f"""Extract the following fields from the provided text and return them as structured JSON.
+        prompt = f"""Extract the following fields from the provided text and return them as a JSON object.
 
 Fields to extract: {', '.join(fields_list)}
 
 Text to parse:
 {request.raw_text}
 
-Return a JSON object with the extracted values. Use null for any fields you cannot find. Be precise and extract only factual information from the text."""
+Return ONLY a valid JSON object with the extracted values. Use null for any fields you cannot find. Do not include any other text."""
         
-        # Call OpenAI with instructor to enforce JSON structure
-        response = client.messages.create(
-            model="gpt-4o-mini",
-            max_tokens=1024,
+        # Call OpenAI API
+        response = openai.ChatCompletion.create(
+            model="gpt-3.5-turbo",
             messages=[
+                {
+                    "role": "system",
+                    "content": "You are a data extraction assistant. Extract the requested fields from the text and return them as a valid JSON object only. No other text."
+                },
                 {
                     "role": "user",
                     "content": prompt
                 }
             ],
+            temperature=0.3,
+            max_tokens=1024
         )
         
         # Parse the response content
-        response_text = response.content[0].text if response.content else "{}"
+        response_text = response['choices'][0]['message']['content'].strip()
         
         # Try to extract JSON from response
         try:
@@ -108,7 +106,10 @@ Return a JSON object with the extracted values. Use null for any fields you cann
             import re
             json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
             if json_match:
-                extracted_json = json.loads(json_match.group())
+                try:
+                    extracted_json = json.loads(json_match.group())
+                except:
+                    extracted_json = {field: None for field in fields_list}
             else:
                 extracted_json = {field: None for field in fields_list}
         
